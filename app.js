@@ -5,6 +5,29 @@
 
 const GAS_URL = "https://script.google.com/macros/s/AKfycbwpNRM_753x0gG5sl5_LTwxn5afUUQqezpmPb874-Stsl5aVUJBLTBk70nW5RE_mdU0/exec";
 
+// ================================================================
+// RK_JOBS 待ち行列（自宅PCランナー）への投入
+//   「更新開始」はGitHubを直接叩く代わりに、ここへ仕事を積む。
+//   自宅PCの rk_runner.py が拾って該当リポジトリをローカル実行する。
+// ================================================================
+const RK_JOBS_URL = "https://script.google.com/macros/s/AKfycbzhkRKNTbsJHi6zy1iSk9guhiCkM6ztf0Hj6nQHjnJDcyuP6WrjSQwrHtaisktM067lEw/exec";
+const RK_JOBS_KEY = "rkjobs1";
+
+async function enqueueRkJob(type, operator, params, requestId) {
+  const q = new URLSearchParams({
+    action: "enqueue", key: RK_JOBS_KEY,
+    type: type, operator: operator || "",
+    params: JSON.stringify(params || {}),
+    requestId: requestId || ""
+  });
+  const url = RK_JOBS_URL + "?" + q.toString() + "&_=" + Date.now();
+  const res = await fetch(url, { method: "GET", mode: "cors", cache: "no-store" });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error || "enqueue failed");
+  return data;
+}
+
 let currentArea = '多摩';
 let progressTimer;
 
@@ -86,15 +109,21 @@ function startPatrol() {
   const select = document.getElementById('area-select');
   if (!confirm(`巡回を開始しますか？`)) return;
   btn.disabled = true; select.disabled = true; btn.textContent = '起動中...';
-  
-  callGAS('triggerGitHubAction', { targetArea: select.value })
+
+  // ▼ 変更(自宅PC移設): GitHubを直接叩くのをやめ、自宅PCランナーの待ち行列(RK_JOBS)へ積む。
+  //   144h選択時は yoyaku_long、それ以外は yoyaku。operatorは片山(katayama)固定。
+  //   pw_modeは渡さない → ランナーが rk_config.ini の [pwmode] current を使う。
+  const jobType = (select.value === '144h') ? 'yoyaku_long' : 'yoyaku';
+  const reqId = 'kata_disp_' + Date.now();
+
+  enqueueRkJob(jobType, 'katayama', { target_area: select.value }, reqId)
     .then(res => {
-      if (res === 'OK') { 
-        btn.textContent = '巡回中...'; 
-        startWatchingProgress(); 
-      } else { 
-        alert('エラー: ' + res); 
-        resetButton(); 
+      if (res && res.ok) {
+        btn.textContent = '巡回中...';
+        startWatchingProgress();
+      } else {
+        alert('エラー: ' + ((res && res.error) ? res.error : JSON.stringify(res)));
+        resetButton();
       }
     })
     .catch(e => { alert('通信エラー: ' + e); resetButton(); });
